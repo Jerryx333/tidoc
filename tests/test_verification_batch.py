@@ -121,7 +121,12 @@ def test_missing_key_is_fatal():
 
 class FakeWindow:
     def __init__(self):
-        self.events = SimpleNamespace(loaded=SimpleNamespace(wait=lambda timeout=None: True))
+        self.wait_timeouts = []
+        self.events = SimpleNamespace(loaded=SimpleNamespace(wait=self.wait_for_load))
+
+    def wait_for_load(self, timeout):
+        self.wait_timeouts.append(timeout)
+        return True
 
 
 @pytest.fixture
@@ -165,6 +170,7 @@ def auto_runner(api, monkeypatch):
 def test_wrong_captcha_is_retried_then_succeeds(api, auto_runner):
     auto_runner["outcomes"] = [{"captcha_error": True}, {"success": True}]
     session = auto_runner["run"]()
+    assert session["window"].wait_timeouts == [90]
     assert session["auto_state"] == "success"
     assert session["auto_attempt"] == 2
     assert session["auto_cost"] == pytest.approx(0.002)

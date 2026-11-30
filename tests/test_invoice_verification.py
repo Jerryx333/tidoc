@@ -466,12 +466,14 @@ def test_api_opens_official_site_only_after_explicit_start(
     class FakeEvent:
         def __init__(self):
             self.handlers = []
+            self.wait_timeouts = []
 
         def __iadd__(self, handler):
             self.handlers.append(handler)
             return self
 
         def wait(self, timeout=None):
+            self.wait_timeouts.append(timeout)
             return True
 
     class FakeWindow:
@@ -527,6 +529,7 @@ def test_api_opens_official_site_only_after_explicit_start(
 
     assert result["ok"] is True
     assert fake_window.prepared.wait(2)
+    assert fake_window.events.loaded.wait_timeouts == [90]
     assert created["url"] == "https://inv-veri.chinatax.gov.cn/index.html"
     assert "maximized" not in created
     assert created["width"] == 1360

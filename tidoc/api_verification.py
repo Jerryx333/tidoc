@@ -19,6 +19,7 @@ from .api_shared import (
 
 # 轮询约每 1.2 秒一次，同一份文件连续读取失败这么多次后不再等待。
 VERIFICATION_RETRY_LIMIT = 10
+VERIFICATION_PAGE_LOAD_TIMEOUT = 90
 # 自动查验：一个条目最多尝试 10 次（含失败和看不清换图）。
 AUTO_MAX_ATTEMPTS = 10
 # 官网对验证码刷新有频率限制；所有窗口共享这个间隔。
@@ -248,7 +249,7 @@ class InvoiceVerificationApi:
             window.events.loaded += prepare_verification_page
 
             def prefill_when_loaded() -> None:
-                if window.events.loaded.wait(30):
+                if window.events.loaded.wait(VERIFICATION_PAGE_LOAD_TIMEOUT):
                     prepare_verification_page()
 
             threading.Thread(target=prefill_when_loaded, daemon=True).start()
@@ -572,7 +573,7 @@ class InvoiceVerificationApi:
         except Exception:  # noqa: BLE001 - 窗口已关闭或原生加载失败
             return False
         try:
-            window.events.loaded.wait(30)
+            window.events.loaded.wait(VERIFICATION_PAGE_LOAD_TIMEOUT)
         except Exception:  # noqa: BLE001
             pass
         time.sleep(0.8)
@@ -661,7 +662,7 @@ class InvoiceVerificationApi:
             return
         # 页面加载完成前调用 evaluate_js 可能一直挂着，先等 loaded 事件。
         try:
-            if not window.events.loaded.wait(30):
+            if not window.events.loaded.wait(VERIFICATION_PAGE_LOAD_TIMEOUT):
                 self._set_auto_state(session, "failed", "查验平台加载超时", 0)
                 return
         except Exception:  # noqa: BLE001
