@@ -1,5 +1,6 @@
 """AI 自动填写验证码的开关、单条自动查验流程和批量查验的收尾逻辑（不联网、不打开窗口）。"""
 
+import json
 import sys
 import threading
 import time
@@ -133,24 +134,40 @@ class FakeWindow:
 def auto_runner(api, monkeypatch):
     """替换页面交互和识别，只验证循环如何计次、重试和收尾。"""
     enable_payment_ai(api)
-    state = {"recognized": 0, "outcomes": [], "answers": [], "submitted": []}
+    state = {"recognized": [], "outcomes": [], "answers": [], "submitted": [],
+             "reads": [], "refreshes": 0}
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(api_verification, "time",
+                        SimpleNamespace(monotonic=lambda: now, sleep=sleep))
 
     monkeypatch.setattr(InvoiceVerificationApi, "_auto_sleep", staticmethod(lambda session, seconds: True))
     monkeypatch.setattr(InvoiceVerificationApi, "_wait_verification_slot", staticmethod(lambda: None))
-    monkeypatch.setattr(api, "_auto_wait_captcha", lambda session: {
-        "image": "data:image/png;base64,AAAA", "hint": "", "checks": 0})
     monkeypatch.setattr(api, "_auto_wait_outcome", lambda session, before: state["outcomes"].pop(0))
 
     def fake_eval(window, method, argument=""):
         if method == "submit":
-            state["submitted"].append(argument)
+            state["submitted"].append(json.loads(argument)["answer"])
             return {"submitted": True}
+        if method == "refresh":
+            state["refreshes"] += 1
+            return True
+        if method == "read":
+            if state["reads"]:
+                image, hint = state["reads"].pop(0)
+            else:
+                image, hint = f"image-{state['refreshes']}", ""
+            return {"ready": True, "image": image, "hint": hint, "checks": 0}
         return {}
 
     monkeypatch.setattr(api, "_auto_eval", fake_eval)
 
     def fake_recognize(cfg, key, image, hint):
-        state["recognized"] += 1
+        state["recognized"].append((image, hint))
         answer = state["answers"].pop(0) if state["answers"] else {"text": "ab", "uncertain": False}
         if isinstance(answer, Exception):
             raise answer
@@ -174,7 +191,7 @@ def test_wrong_captcha_is_retried_then_succeeds(api, auto_runner):
     assert session["auto_state"] == "success"
     assert session["auto_attempt"] == 2
     assert session["auto_cost"] == pytest.approx(0.002)
-    assert auto_runner["submitted"] == ['"ab"', '"ab"']
+    assert auto_runner["submitted"] == ["ab", "ab"]
     assert api.invoice_verification_preferences()["data"]["captcha_calls"] == 2
 
 
@@ -183,14 +200,14 @@ def test_unreadable_captcha_is_not_submitted(api, auto_runner):
     auto_runner["outcomes"] = [{"success": True}]
     session = auto_runner["run"]()
     assert session["auto_state"] == "success" and session["auto_attempt"] == 2
-    assert auto_runner["submitted"] == ['"xy"']
+    assert auto_runner["submitted"] == ["xy"]
 
 
 def test_invalid_key_stops_without_retrying(api, auto_runner):
     auto_runner["answers"] = [captcha.CaptchaError("Key 无效", fatal=True)]
     session = auto_runner["run"]()
     assert (session["auto_state"], session["auto_message"]) == ("failed", "Key 无效")
-    assert auto_runner["recognized"] == 1
+    assert len(auto_runner["recognized"]) == 1
 
 
 def test_transient_error_is_retried(api, auto_runner):
@@ -205,7 +222,36 @@ def test_gives_up_after_ten_attempts(api, auto_runner):
     session = auto_runner["run"]()
     assert session["auto_state"] == "failed"
     assert "10 次" in session["auto_message"]
-    assert auto_runner["recognized"] == api_verification.AUTO_MAX_ATTEMPTS
+    assert len(auto_runner["recognized"]) == api_verification.AUTO_MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize("old_reads, refreshes", [(1, 1), (13, 2)])
+def test_retry_waits_for_new_captcha(auto_runner, old_reads, refreshes):
+    old = ("old", "蓝色")
+    new = ("new", "红色")
+    auto_runner["reads"] = [old, old] + [old] * old_reads + [new, new]
+    auto_runner["outcomes"] = [{"captcha_error": True}, {"success": True}]
+
+    session = auto_runner["run"]()
+
+    assert session["auto_state"] == "success"
+    assert auto_runner["recognized"] == [old, new]
+    assert auto_runner["refreshes"] == refreshes
+
+
+def test_captcha_replaced_during_recognition_is_not_submitted(auto_runner):
+    old = ("old", "蓝色")
+    new = ("new", "红色")
+    auto_runner["reads"] = [old, new, new, new]
+    auto_runner["answers"] = [{"text": "ab"}, {"text": "xy"}]
+    auto_runner["outcomes"] = [{"success": True}]
+
+    session = auto_runner["run"]()
+
+    assert session["auto_state"] == "success" and session["auto_attempt"] == 2
+    assert auto_runner["recognized"] == [old, new]
+    assert auto_runner["submitted"] == ["xy"]
+    assert auto_runner["refreshes"] == 0
 
 
 def test_site_error_message_ends_the_attempts(api, auto_runner):

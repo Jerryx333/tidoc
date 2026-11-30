@@ -213,7 +213,9 @@ def make_auto_captcha_script() -> str:
       image.dispatchEvent(new MouseEvent('click', {bubbles: true}));
       return true;
     },
-    submit(answer) {
+    submit({answer, image, hint}) {
+      const unchanged = () => captchaImage()?.src === image && hintText() === hint;
+      if (!unchanged()) return {submitted: false, changed: true};
       const input = findInput('yzm');
       if (!input) return {submitted: false, disabled: true};
       commit(input, String(answer || ''));
@@ -221,7 +223,7 @@ def make_auto_captcha_script() -> str:
         .find((node) => visible(node) && node.textContent.replace(/\s/g, '') === '查验');
       if (!button) return {submitted: false, disabled: true};
       // 表单校验是异步的：填完后按钮要到下一帧才会启用。
-      const click = () => { if (!button.disabled) button.click(); };
+      const click = () => { if (!button.disabled && unchanged()) button.click(); };
       const disabled = button.disabled;
       if (disabled) setTimeout(click, 150);
       else click();

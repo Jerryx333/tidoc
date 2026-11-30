@@ -76,7 +76,8 @@ assert.equal(read.checks, 0);
 assert.equal(window.__tidocAutoCaptcha.refresh(), true);
 assert.equal(clicks.captcha, 1);
 
-const submit = window.__tidocAutoCaptcha.submit('xwu');
+const answer = {answer: 'xwu', image: read.image, hint: read.hint};
+const submit = window.__tidocAutoCaptcha.submit(answer);
 assert.equal(submit.submitted, true);
 assert.equal(submit.disabled, true);
 assert.equal(form.yzm.value, 'xwu');
@@ -84,10 +85,19 @@ assert.equal(clicks.verify, 0);
 while (timers.length) timers.shift().fn();
 verify.disabled = false;
 assert.equal(clicks.verify, 0, '按钮仍禁用时不应提交');
-window.__tidocAutoCaptcha.submit('xwu');
+verify.disabled = true;
+window.__tidocAutoCaptcha.submit(answer);
 verify.disabled = false;
 while (timers.length) timers.shift().fn();
 assert.equal(clicks.verify, 1);
+
+verify.disabled = true;
+window.__tidocAutoCaptcha.submit(answer);
+image.src = image.src.replace(/A/g, 'B');
+verify.disabled = false;
+while (timers.length) timers.shift().fn();
+assert.equal(clicks.verify, 1, '按钮启用前换图时不应提交');
+assert.equal(window.__tidocAutoCaptcha.submit(answer).changed, true);
 
 const pushCheck = (data) => {
   fakeXhr.responseURL = 'https://dppt.example/fpcy/fpcyConntroller/v1/queryFpcyxx';

@@ -27,6 +27,7 @@ CAPTCHA_REQUEST_INTERVAL = 2.5
 CAPTCHA_FREQUENT_BACKOFF = 45
 AUTO_OUTCOME_TIMEOUT = 12
 AUTO_PAGE_TIMEOUT = 30
+AUTO_STALE_CAPTCHA_REFRESH_INTERVAL = 8
 BATCH_DEFAULT_CONCURRENCY = 2
 BATCH_MAX_CONCURRENCY = 4
 BATCH_MAX_ENTRIES = 100
@@ -579,10 +580,12 @@ class InvoiceVerificationApi:
         time.sleep(0.8)
         return True
 
-    def _auto_wait_captcha(self, session: dict) -> dict:
-        """等到页面出现验证码；必要时聚焦、刷新或重新加载。"""
+    def _auto_wait_captcha(self, session: dict, previous_image: str = "") -> dict:
+        """等到页面出现新验证码；必要时聚焦、刷新或重新加载。"""
         window = session.get("window")
-        deadline = time.monotonic() + AUTO_PAGE_TIMEOUT
+        started = time.monotonic()
+        deadline = started + AUTO_PAGE_TIMEOUT
+        refresh_stale_at = started + AUTO_STALE_CAPTCHA_REFRESH_INTERVAL
         refreshes = 0
         reloaded = False
         while time.monotonic() < deadline:
@@ -593,9 +596,14 @@ class InvoiceVerificationApi:
                 return {"frequent": True}
             data = self._auto_eval(window, "read")
             if data and data.get("ready"):
-                if data.get("image"):
-                    return data
-                if refreshes < 3:
+                image = data.get("image")
+                if image:
+                    if image != previous_image:
+                        return data
+                    if time.monotonic() >= refresh_stale_at:
+                        self._auto_refresh(window)
+                        refresh_stale_at = time.monotonic() + AUTO_STALE_CAPTCHA_REFRESH_INTERVAL
+                elif refreshes < 3:
                     self._auto_focus(window)
                     self._auto_refresh(window)
                     refreshes += 1
@@ -686,12 +694,13 @@ class InvoiceVerificationApi:
             return self._auto_reload(window) if reload else True
 
         frequent = "官网提示访问过于频繁，稍后重试"
+        previous_image = ""
         for attempt in range(1, AUTO_MAX_ATTEMPTS + 1):
             if session.get("auto_stop") or session.get("window_closed"):
                 return
             self._set_auto_state(
                 session, "waiting", f"第 {attempt} 次：正在读取验证码", attempt)
-            page = self._auto_wait_captcha(session)
+            page = self._auto_wait_captcha(session, previous_image)
             if page.get("stopped"):
                 return
             if page.get("frequent"):
@@ -706,8 +715,10 @@ class InvoiceVerificationApi:
             self._wait_verification_slot()
             self._set_auto_state(
                 session, "recognizing", f"第 {attempt} 次：正在识别验证码", attempt)
+            previous_image = image
+            hint = page.get("hint", "")
             try:
-                result = verification_captcha.recognize(cfg, key, image, page.get("hint", ""))
+                result = verification_captcha.recognize(cfg, key, image, hint)
             except Exception as exc:  # noqa: BLE001 - 单次识别失败不应结束整个任务
                 if getattr(exc, "fatal", False):
                     self._set_auto_state(session, "failed", str(exc), attempt)
@@ -722,11 +733,20 @@ class InvoiceVerificationApi:
                 if not retry(attempt, f"第 {attempt} 次看不清，换一张验证码", 1.2):
                     return
                 continue
-            before = int(page.get("checks") or 0)
+            if session.get("auto_stop") or session.get("window_closed"):
+                return
+            current = self._auto_eval(window, "read") or {}
+            if (not current.get("ready") or current.get("image") != image
+                    or current.get("hint", "") != hint):
+                continue
+            before = int(current.get("checks") or 0)
             self._set_auto_state(
                 session, "submitting", f"第 {attempt} 次：提交验证码 {answer}", attempt)
             submitted = self._auto_eval(
-                window, "submit", json.dumps(answer, ensure_ascii=False))
+                window, "submit", json.dumps(
+                    {"answer": answer, "image": image, "hint": hint}, ensure_ascii=False))
+            if submitted and submitted.get("changed"):
+                continue
             if not submitted or not submitted.get("submitted"):
                 if not retry(attempt, "查验按钮暂不可用，重新填写", 1.5):
                     return
