@@ -59,7 +59,8 @@ from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
-from .updater import USER_AGENT, _is_certificate_error
+from .http_headers import USER_AGENT
+from .updater import _is_certificate_error
 
 class FetchCancellation:
     """Cancel the next request and interrupt any registered socket or process."""

@@ -29,12 +29,13 @@ from typing import Any
 
 from tidoc import __version__ as CORE_VERSION
 
+from .http_headers import USER_AGENT
+
 MANIFEST_URL = "https://img.bitfsae.com/tidoc/manifest.json"
 # 测试版（预发布）单独发布清单；稳定版用户永远只读上面的 manifest.json。
 BETA_MANIFEST_URL = "https://img.bitfsae.com/tidoc/manifest-beta.json"
 CHANNEL_STABLE = "stable"
 CHANNEL_BETA = "beta"
-USER_AGENT = f"tidoc/{CORE_VERSION}"
 COMPONENT_PRINT = "print"
 COMPONENT_OCR = "ocr"
 COMPONENT_CORE = "core"

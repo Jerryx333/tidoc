@@ -71,8 +71,11 @@ def test_stream_requires_done_and_no_reasoning(monkeypatch):
             return iter(lines)
 
     class Opener:
-        def open(self, *args, **kwargs): return Response()
+        def open(self, request, *, timeout):
+            assert request.get_header("User-agent") == f"tidoc/{__version__}"
+            return Response()
 
+    from tidoc import __version__
     from tidoc.services import payment_ai
     monkeypatch.setattr(payment_ai, "build_opener", lambda *args: Opener())
     chunk = {"choices": [{"delta": {"content": json.dumps(receipt())}, "finish_reason": "stop"}],

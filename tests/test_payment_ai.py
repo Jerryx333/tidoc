@@ -10,6 +10,7 @@ from urllib.error import HTTPError
 from PIL import Image
 import pytest
 
+from tidoc import __version__
 from tidoc.services import payment_ai as ai
 from tidoc.engine.models import ParsedInvoice
 from tests.conftest import enable_payment_ai, payment_result
@@ -543,6 +544,7 @@ def test_balance_is_only_for_official_deepseek_and_parses_amounts(api, monkeypat
     monkeypatch.setattr(ai, 'build_opener', lambda *handlers: Opener())
     data = api.payment_ai_balance()['data']
     assert data == {'available': True, 'balances': [{'currency': 'CNY', 'total': '12.50', 'granted': '2.00', 'topped_up': '10.50'}]}
+    assert sent[0].get_header("User-agent") == f"tidoc/{__version__}"
     assert sent[0].full_url == 'https://api.deepseek.com/user/balance' and sent[0].data is None
     assert api.payment_ai_settings()['data']['balance_supported']
     api.save_payment_ai_settings({'provider': 'qwen', **ai.PRESETS['qwen']})

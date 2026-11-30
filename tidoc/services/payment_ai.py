@@ -22,6 +22,8 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_ope
 from jsonschema import Draft202012Validator
 from PIL import Image, ImageOps
 
+from .http_headers import USER_AGENT
+
 
 SOURCES = ("alipay", "wechat", "bank", "other", "uncertain")
 SCHEMA = {
@@ -245,6 +247,7 @@ def validate_result(result: dict, allowed: list[str], profile: str = "baseline")
 def request_completion(url: str, key: str, payload: dict, timeout: float) -> dict:
     start = time.perf_counter()
     request = Request(url, data=canonical(payload), headers={
+        "User-Agent": USER_AGENT,
         "Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "text/event-stream"})
     content, usage, first, finish, reasoning_chars = [], {}, None, None, 0
     resolved_model, request_id, done = None, None, False
@@ -400,7 +403,7 @@ def supports_balance(cfg) -> bool:
 def fetch_balance(key: str, timeout: float = 10) -> dict:
     """用户点击「查询余额」时才调用；只发 Key，不发截图或其他数据。"""
     request = Request("https://api.deepseek.com/user/balance",
-                      headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+                      headers={"User-Agent": USER_AGENT, "Authorization": "Bearer " + key, "Accept": "application/json"})
     try:
         with build_opener(NoRedirect(), HTTPSHandler(context=ssl_context())).open(request, timeout=timeout) as response:
             data = json.loads(response.read(65536).decode("utf-8"))

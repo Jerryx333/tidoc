@@ -189,7 +189,9 @@ class CosSigner:
         encoded_path = "/" + "/".join(quote(seg, safe="-_.~") for seg in key.lstrip("/").split("/"))
         url = f"https://{self.host}{encoded_path}"
         auth = self.authorization_header("HEAD", key, expires=120)
-        req = Request(url, headers={"Host": self.host, "Authorization": auth}, method="HEAD")
+        req = Request(
+            url, headers={"Host": self.host, "Authorization": auth, "User-Agent": "Tidoc-Hub/1"}, method="HEAD",
+        )
         try:
             with self._opener.open(req, timeout=timeout) as resp:
                 size = int(resp.headers.get("Content-Length") or 0)

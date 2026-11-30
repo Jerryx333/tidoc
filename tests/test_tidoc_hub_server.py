@@ -72,6 +72,17 @@ def hub_env(tmp_path):
         thread.join(timeout=5)
 
 
+def test_cos_head_object_user_agent(monkeypatch):
+    signer = CosSigner("AKID_TEST", "SECRET_KEY_TEST", "test-1234567890", "ap-beijing")
+
+    def open_response(request, *, timeout):
+        assert request.get_header("User-agent") == "Tidoc-Hub/1"
+        raise HTTPError(request.full_url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(signer._opener, "open", open_response)
+    assert signer.head_object("blob") == (False, 0, "")
+
+
 def test_cos_v5_signer_canonical_signature():
     signer = CosSigner("AKID_TEST", "SECRET_KEY_TEST", "bitfsae-tidoc-1416420925", "ap-beijing")
     now = 1700000000

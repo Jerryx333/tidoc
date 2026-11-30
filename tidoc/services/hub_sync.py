@@ -44,6 +44,7 @@ from .entry_merge import (
     record_exchange_base,
     snapshot_digest,
 )
+from .http_headers import USER_AGENT
 from .payment_ai import NoRedirect, ssl_context
 
 MAX_HUB_BLOB_BYTES = 50 * 1024 * 1024
@@ -361,6 +362,8 @@ class HubClient:
         try:
             with file_path.open("rb") as data:
                 req = Request(safe_url, data=data, headers=req_headers, method="PUT")
+                if not req.has_header("User-agent"):
+                    req.add_header("User-Agent", USER_AGENT)
                 with self._opener.open(req, timeout=timeout) as resp:
                     resp.read()
         except HTTPError as exc:

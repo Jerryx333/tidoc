@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import threading
 from pathlib import Path
 
 import pytest
 
+from tidoc import __version__
 from tidoc.api import Api
 from tidoc.db.entries import PAYMENT_AI_RECOGNITION_VERSION
 from tidoc.engine.models import ParsedInvoice
 from tidoc.services.entry_merge import snapshot_digest
-from tidoc.services.hub_sync import HubError
+from tidoc.services.hub_sync import HubClient, HubError
 from tidoc_hub.server import HubConfig, create_server
 
 
@@ -19,6 +21,19 @@ def _write_file(tmp_path: Path, name: str, content: bytes) -> Path:
     p = tmp_path / name
     p.write_bytes(content)
     return p
+
+
+@pytest.mark.parametrize("agent", [None, "signed-client/1"])
+def test_upload_blob_user_agent(tmp_path, monkeypatch, agent):
+    client = HubClient("http://127.0.0.1:8080")
+    path = _write_file(tmp_path, "blob.pdf", b"test blob")
+
+    def open_response(request, *, timeout):
+        assert request.get_header("User-agent") == (agent or f"tidoc/{__version__}")
+        return BytesIO()
+
+    monkeypatch.setattr(client._opener, "open", open_response)
+    client.upload_blob("http://127.0.0.1:8080/blob", path, {"user-agent": agent} if agent else None)
 
 
 @pytest.fixture
