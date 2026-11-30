@@ -324,6 +324,7 @@ class InvoiceVerificationApi:
         )
         from .services.invoice_verification import changed_pdf_candidates
         from .services.inspection_pdf import read_inspection_pdf
+        from .services.verification_pdf_layout import layout_verification_pdf
 
         session = self._verification_sessions.get(str(session_id))
         if not session:
@@ -370,19 +371,25 @@ class InvoiceVerificationApi:
                 waiting_for_write = True
                 continue
             processed = True
+            layout_dir = None
+            automatic = path == auto_path
             try:
                 # Windows 打印程序可能在大小稳定后仍独占文件，留待下一轮重试。
                 with path.open("rb") as source:
                     source.read(1)
-                automatic = path == auto_path
-                if classify_pdf_attachment_type(path) != TYPE_INSPECTION:
+                candidate = path
+                if automatic:
+                    layout_dir = tempfile.TemporaryDirectory(dir=path.parent)
+                    candidate = Path(layout_dir.name) / path.name
+                    layout_verification_pdf(path, candidate)
+                if classify_pdf_attachment_type(candidate) != TYPE_INSPECTION:
                     if automatic:
                         session["auto_save_rejected"] = True
                         session["last_message"] = "自动生成的 PDF 无法确认为查验单，请点击官网“打印”另存 PDF，或上传已有查验单。"
                     continue
                 # 自动输出的标题由程序设置，不能把标题里的号码当成正文确认。
                 detected_invoice_no = (
-                    read_inspection_pdf(path).get("invoice_no", "")
+                    read_inspection_pdf(candidate).get("invoice_no", "")
                     or ("" if automatic else extract_pdf_invoice_no(path))
                 )
                 if (detected_invoice_no and session["invoice_no"]
@@ -405,7 +412,7 @@ class InvoiceVerificationApi:
                     )
                     continue
                 self._validate_attachment_for_entry(
-                    session["entry_id"], path, TYPE_INSPECTION
+                    session["entry_id"], candidate, TYPE_INSPECTION
                 )
                 latest = path.stat()
                 if (latest.st_mtime_ns, latest.st_size) != (stat.st_mtime_ns, size):
@@ -414,7 +421,7 @@ class InvoiceVerificationApi:
                     continue
                 chosen = options or self._session_inspection_options(session)
                 attachment = self._add_inspection_attachment(
-                    session["entry_id"], path,
+                    session["entry_id"], candidate,
                     note=("由全国增值税发票查验平台自动保存" if automatic
                           else "由全国增值税发票查验平台原生打印保存"),
                     options=chosen,
@@ -476,7 +483,12 @@ class InvoiceVerificationApi:
                     session["last_message"] = f"查验单暂时无法读取，正在等待文件保存完成：{exc}"
                 else:
                     session["last_message"] = f"发现 PDF，但未能绑定：{exc}"
+                    if automatic:
+                        session["auto_save_rejected"] = True
+                        session["last_message"] += "。请点击官网“打印”另存 PDF，或上传已有查验单。"
             finally:
+                if layout_dir is not None:
+                    layout_dir.cleanup()
                 if processed:
                     session["seen_candidates"].add(version)
 

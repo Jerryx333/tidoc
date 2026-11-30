@@ -140,7 +140,7 @@ def test_automatic_pdf_is_checked_attached_once_and_temp_is_cleaned(api, tmp_pat
     entry_id = api.entries.create(profile["id"], parsed=ParsedInvoice(invoice_no="26000000000000000001"))
     directory = tempfile.TemporaryDirectory(dir=tmp_path)
     printed = Path(directory.name) / "查验单.pdf"
-    from pypdf import PdfWriter
+    from pypdf import PdfReader, PdfWriter
     writer = PdfWriter()
     writer.add_blank_page(842, 595)
     writer.write(printed)
@@ -163,13 +163,14 @@ def test_automatic_pdf_is_checked_attached_once_and_temp_is_cleaned(api, tmp_pat
     if detected == session["invoice_no"]:
         assert result["state"] == "attached"
         assert result["attachment"]["note"] == "由全国增值税发票查验平台自动保存"
-        assert Path(result["attachment"]["abs_path"]).read_bytes() == printed_bytes
+        page = PdfReader(result["attachment"]["abs_path"]).pages[0]
+        assert (page.mediabox.width, page.mediabox.height) == (595, 842)
         assert not printed.exists()
         assert result["source_trashed"] is False
         assert api.invoice_verification_status("automatic")["data"]["attachment"]["id"] == result["attachment"]["id"]
     else:
         assert result["state"] == "waiting"
-        assert printed.exists()
+        assert printed.read_bytes() == printed_bytes
         assert session["auto_save_rejected"] is True
     api.close_invoice_verification("automatic")
     assert not Path(directory.name).exists()

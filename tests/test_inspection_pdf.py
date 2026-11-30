@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from tidoc.engine.models import ParsedInvoice
 from tidoc.services.inspection_pdf import (
@@ -120,7 +120,8 @@ def test_summary_keeps_only_what_the_detail_shows():
     assert inspection_summary({"count": 0})["count"] is None
 
 
-def make_pdf(path, count=2, when="2026-10-29 13:56:27", number=NUMBER, header=None):
+def make_pdf(path, count=2, when="2026-10-29 13:56:27", number=NUMBER, header=None,
+             pagesize=None):
     """header 不为空时只写这一行，用来做读不出查验次数的查验单。"""
     pytest.importorskip("reportlab")
     from reportlab.pdfbase import pdfmetrics
@@ -128,14 +129,44 @@ def make_pdf(path, count=2, when="2026-10-29 13:56:27", number=NUMBER, header=No
     from reportlab.pdfgen import canvas
 
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
-    pdf = canvas.Canvas(str(path))
+    pdf = canvas.Canvas(str(path), pagesize=pagesize)
     pdf.setFont("STSong-Light", 10)
     lines = [header] if header else [
         f"当日查验次数：第{count}次", f"查验时间：{when}", f"发票号码：{number}"]
     for index, line in enumerate(lines):
-        pdf.drawString(40, 800 - 18 * index, line)
+        top = 800 if pagesize is None else pagesize[1] - 42
+        pdf.drawString(40, top - 18 * index, line)
     pdf.save()
     return path
+
+
+def test_automatic_layout_keeps_page_bounds_and_inspection_text(tmp_path):
+    from tidoc.services.folder_import import classify_pdf_attachment_type, extract_pdf_invoice_no
+    from tidoc.services.verification_pdf_layout import layout_verification_pdf
+
+    source = make_pdf(tmp_path / "landscape.pdf", pagesize=(842, 595))
+    destination = tmp_path / "portrait.pdf"
+    layout_verification_pdf(source, destination)
+
+    reader = PdfReader(destination)
+    assert len(reader.pages) == 1
+    page = reader.pages[0]
+    assert tuple(page.mediabox) == (0, 0, 595, 842)
+    operations = page.get_contents().operations
+    (a, b, c, d, x, y), operator = operations[1]
+    assert operator == b"cm"
+    assert operations[2] == ([0, 0, 842, 595], b"re")
+    assert operations[3][1] == b"W"
+    assert (a, b, c, d) == pytest.approx((595 / 842, 0, 0, 595 / 842))
+    assert x == pytest.approx((595 - 842 * a) / 2, abs=0.0001)
+    assert y >= 421
+    assert y + 595 * d == pytest.approx(842)
+    assert classify_pdf_attachment_type(destination) == "inspection_pdf"
+    assert extract_pdf_invoice_no(destination) == NUMBER
+    assert read_inspection_pdf(destination) == {
+        "invoice_no": NUMBER, "count": 2, "count_scope": "day",
+        "checked_at": "2026-10-29 13:56:27",
+    }
 
 
 def new_entry(api):
