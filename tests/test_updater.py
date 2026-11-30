@@ -36,6 +36,13 @@ from tidoc.services.updater import (
 )
 
 
+@pytest.fixture(autouse=True)
+def enable_upstream_updates(monkeypatch):
+    from tidoc.services import updater
+
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
+
+
 class _MemoryResponse:
     def __init__(self, data: bytes, *, status: int = 200, headers: dict | None = None):
         self._stream = io.BytesIO(data)

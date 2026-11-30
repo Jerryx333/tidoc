@@ -4,6 +4,7 @@ import json
 import time
 import threading
 from tidoc import __version__
+from .services.updater import fork_updates_status
 from .api_shared import (
     APP_LAST_SEEN_VERSION_KEY,
     AUTO_UPDATE_INTERVAL_SECONDS,
@@ -85,11 +86,15 @@ class UpdateApi:
 
     @_bridge
     def check_updates(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         return self._record_fetched_update(*self._fetch_update_status())
 
     @_guard
     def cached_update_status(self):
         """上次检查的结果，组件安装状态按本机当前情况重算；不联网，供更新窗口先显示。"""
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import INSTALLABLE_COMPONENTS, component_update_state
         result = self._cached_update_result()
         updates = []
@@ -108,6 +113,8 @@ class UpdateApi:
 
     @_bridge
     def start_core_update_download(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import COMPONENT_CORE, get_platform_asset
 
         # 自动检查已经把完整资源信息写入缓存。优先复用它，点击下载后便可
@@ -127,6 +134,8 @@ class UpdateApi:
 
     @_guard
     def install_core_update(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         result = self._core_updater.install()
 
         def close_window():
@@ -145,6 +154,8 @@ class UpdateApi:
     @_bridge
     def auto_check_updates(self):
         """按用户偏好执行低频启动检查；只检查，不下载或安装。"""
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         with self._api_lock:
             if self._preference_value(AUTO_UPDATE_PREF_KEY, "1") != "1":
                 return {"checked": False, "reason": "disabled", "updates": []}
@@ -231,6 +242,8 @@ class UpdateApi:
 
     @_bridge
     def download_core_update(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import COMPONENT_CORE, download_update, launch_core_update_package
         with self._api_lock:
             updates_dir = self.data_root.updates_dir
@@ -243,6 +256,8 @@ class UpdateApi:
 
     @_guard
     def open_downloaded_core_update(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import open_downloaded_core_update
         info = open_downloaded_core_update(self.data_root.updates_dir)
         return {"launched": True, **info}
@@ -266,6 +281,8 @@ class UpdateApi:
 
     @_bridge
     def install_print_component(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import COMPONENT_PRINT
         data = self._install_component_unlocked(COMPONENT_PRINT)
         with self._api_lock:
@@ -274,6 +291,8 @@ class UpdateApi:
 
     @_bridge
     def install_ocr_component(self):
+        if (disabled := fork_updates_status()) is not None:
+            return disabled
         from .services.updater import COMPONENT_OCR
         return self._install_component_unlocked(COMPONENT_OCR)
 

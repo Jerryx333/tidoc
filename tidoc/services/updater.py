@@ -31,6 +31,8 @@ from tidoc import __version__ as CORE_VERSION
 
 from .http_headers import USER_AGENT
 
+FORK_UPDATES_DISABLED = True
+FORK_UPDATES_MESSAGE = "这是自用分支版本，已关闭软件更新和组件下载。"
 MANIFEST_URL = "https://img.bitfsae.com/tidoc/manifest.json"
 # 测试版（预发布）单独发布清单；稳定版用户永远只读上面的 manifest.json。
 BETA_MANIFEST_URL = "https://img.bitfsae.com/tidoc/manifest-beta.json"
@@ -455,7 +457,26 @@ def cached_sha256_file(path: str | Path) -> str:
     return digest
 
 
+def fork_updates_status() -> dict[str, Any] | None:
+    if FORK_UPDATES_DISABLED:
+        return {
+            "checked": False,
+            "reason": "disabled",
+            "message": FORK_UPDATES_MESSAGE,
+            "current_core_version": CORE_VERSION,
+            "updates": [],
+        }
+    return None
+
+
+def _require_updates_enabled() -> None:
+    if FORK_UPDATES_DISABLED:
+        raise RuntimeError(FORK_UPDATES_MESSAGE)
+
+
 def load_manifest(url: str = MANIFEST_URL, timeout: int = 12) -> dict[str, Any]:
+    if (disabled := fork_updates_status()) is not None:
+        return disabled
     try:
         raw = _read_url(url, timeout)
     except (OSError, http.client.HTTPException, RuntimeError) as exc:
@@ -473,6 +494,8 @@ def load_update_manifest(channel: str = CHANNEL_STABLE, timeout: int = 12) -> di
 
     这样稳定版发布后，测试版用户会自然收到更高的正式版；测试版清单不存在或暂时读不到时，
     退回稳定版清单，不影响更新。"""
+    if (disabled := fork_updates_status()) is not None:
+        return disabled
     if channel != CHANNEL_BETA:
         return load_manifest(MANIFEST_URL, timeout)
     # 两份清单同时读取，网络慢时等待时间不叠加。
@@ -632,6 +655,8 @@ def check_updates(
     updates_dir: str | Path | None = None,
     channel: str = CHANNEL_STABLE,
 ) -> dict[str, Any]:
+    if (disabled := fork_updates_status()) is not None:
+        return disabled
     plat = plat or current_platform()
     # 明确给出清单地址（测试、自定义源）时只读该清单；否则按通道读取。
     manifest = load_manifest(manifest_url) if manifest_url else load_update_manifest(channel)
@@ -720,6 +745,7 @@ def download_asset(
     updates_dir: str | Path,
     timeout: int = 60,
 ) -> Path:
+    _require_updates_enabled()
     url = asset.get("url")
     expected = (asset.get("sha256") or "").lower()
     if not url or not expected:
@@ -749,6 +775,7 @@ def download_update(
     updates_dir: str | Path,
     plat: str | None = None,
 ) -> DownloadResult:
+    _require_updates_enabled()
     asset = get_platform_asset(manifest, component, plat)
     path = download_asset(asset, updates_dir)
     if component == COMPONENT_CORE:
@@ -764,6 +791,7 @@ def download_update(
 
 
 def open_downloaded_core_update(updates_dir: str | Path, plat: str | None = None) -> dict[str, Any]:
+    _require_updates_enabled()
     info = downloaded_core_update_info(updates_dir, plat)
     file_path = info.get("file_path")
     if not file_path:
@@ -941,9 +969,10 @@ class CoreUpdateManager:
             "state": "idle", "version": "", "progress": 0.0,
             "downloaded_bytes": 0, "total_bytes": 0, "speed_bps": 0.0,
             "stage": "", "download_mode": "", "stage_dir": "", "file_path": "", "error": "",
-            "install_supported": silent_core_update_supported(),
+            "install_supported": not FORK_UPDATES_DISABLED and silent_core_update_supported(),
         }
-        self._restore_ready_state()
+        if not FORK_UPDATES_DISABLED:
+            self._restore_ready_state()
 
     def discard_prerelease(self) -> dict[str, Any]:
         """退出测试版通道后，丢掉已下载但还没安装的测试版更新包。
@@ -952,7 +981,7 @@ class CoreUpdateManager:
         with self._lock:
             state = self._state.get("state")
             version = str(self._state.get("version") or "")
-            if state == "installing":
+            if FORK_UPDATES_DISABLED or state == "installing":
                 return dict(self._state)
             if state == "downloading":
                 self._discard_when_done = is_prerelease(version)
@@ -1013,6 +1042,7 @@ class CoreUpdateManager:
             return dict(self._state)
 
     def start(self, asset: dict[str, Any]) -> dict[str, Any]:
+        _require_updates_enabled()
         auto_asset = asset.get("auto_update") or {}
         version = str(asset.get("version") or auto_asset.get("version") or "")
         if not isinstance(auto_asset, dict) or not auto_asset.get("url"):
@@ -1134,6 +1164,7 @@ class CoreUpdateManager:
                 self._thread = None
 
     def install(self) -> dict[str, Any]:
+        _require_updates_enabled()
         with self._lock:
             state = dict(self._state)
         if state.get("state") != "ready":
@@ -1177,6 +1208,7 @@ def install_component(
 
     已用 download_asset 下载好的安装包可经 downloaded 传入，此时只做解压和登记。
     """
+    _require_updates_enabled()
     asset = get_platform_asset(manifest, component, plat)
     if downloaded is None:
         downloaded = download_asset(asset, updates_dir)

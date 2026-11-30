@@ -715,6 +715,7 @@ async function maybeAutoCheckUpdates(showCurrent = false) {
     if (status.reason === 'disabled') {
       setUpdateNotice(null);
       scheduleAutoUpdateCheck(status);
+      if (showCurrent && status.message) toast(status.message);
       return;
     }
     setUpdateNotice(status);
@@ -5917,6 +5918,12 @@ async function openUpdateDialogImpl(pending) {
   };
   const show = (status, message = '', checking = false) => {
     shownStatus = status;
+    if (status.reason === 'disabled') {
+      morphModalHeight(m, () => {
+        body.innerHTML = `<div class="update-section-head"><span>${esc(status.message)}</span></div>`;
+      });
+      return;
+    }
     const availableItems = (status.updates || []).filter((item) => item.available);
     const coreUpdate = availableItems.find((item) => item.component === 'core');
     const checkedAt = fmtCheckTime(status.checked_at);

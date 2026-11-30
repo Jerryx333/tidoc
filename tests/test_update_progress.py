@@ -98,3 +98,32 @@ def test_update_polling_waits_for_each_response_and_stops_when_ready():
   assert.equal(notices.length, 1);
 })().catch(e => {console.error(e); process.exitCode = 1;});
 """)
+
+
+def test_fork_update_dialog_shows_disabled_status_without_actions_or_polling():
+    run_selection(r"""
+(async () => {
+  const disabled = {reason: 'disabled', checked: false, updates: [],
+    message: '这是自用分支版本，已关闭软件更新和组件下载。'};
+  const mask = {isConnected: true};
+  document.createElement = () => makeNode();
+  let body;
+  modal = options => { body = options.body; return {mask}; };
+  morphModalHeight = (_dialog, render) => render();
+  setUpdateNotice = () => {};
+  globalThis.Api = {
+    appInfo: async () => ({version: '0.1.44-fork.1'}),
+    cachedUpdateStatus: async () => disabled,
+    checkUpdates: async () => disabled,
+    coreUpdateStatus: async () => ({state: 'idle'}),
+    autoCheckUpdates: async () => disabled,
+  };
+  await openUpdateDialogImpl({mask, close() {}});
+  assert.match(body.innerHTML, /已关闭软件更新和组件下载/);
+  assert.doesNotMatch(body.innerHTML, /<button|已经是最新版本|暂时无法检查更新/);
+
+  globalThis.setTimeout = () => assert.fail('关闭更新后不应安排下一次检查');
+  await maybeAutoCheckUpdates();
+  assert.equal(autoUpdateCheckTimer, null);
+})().catch(e => {console.error(e); process.exitCode = 1;});
+""")

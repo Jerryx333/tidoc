@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from tidoc import __version__
 from tidoc.api import (
     AUTO_UPDATE_PREF_KEY,
@@ -7,6 +9,13 @@ from tidoc.api import (
 )
 from tidoc.api_shared import APP_LAST_SEEN_VERSION_KEY, AUTO_UPDATE_INTERVAL_SECONDS
 from tidoc.services.updater import current_platform, sha256_file
+
+
+@pytest.fixture(autouse=True)
+def enable_upstream_updates(monkeypatch):
+    from tidoc.services import updater
+
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
 
 
 def unwrap(result):

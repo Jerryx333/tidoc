@@ -2,6 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
+import pytest
+
 
 def test_settings_snapshot_reads_latest_preferences_without_schemes_or_scans(api, monkeypatch):
     import tidoc.api as api_module
@@ -112,6 +114,7 @@ def test_print_capabilities_persist_across_launches_but_timeouts_do_not(tmp_path
 
 def test_update_check_reads_the_manifest_without_holding_api_lock(api, monkeypatch):
     from tidoc.services import updater
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
     started, release = Event(), Event()
     calls = []
     def check(*args, **kwargs):
@@ -149,6 +152,7 @@ def test_update_check_reads_the_manifest_without_holding_api_lock(api, monkeypat
 
 def test_update_result_is_not_recorded_after_the_channel_changed(api, monkeypatch):
     from tidoc.services import updater
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
     def check(*args, **kwargs):
         api.set_update_channel('beta')
         return {'current_core_version': '0', 'updates': [], 'marker': 'stable'}
@@ -159,6 +163,7 @@ def test_update_result_is_not_recorded_after_the_channel_changed(api, monkeypatc
 
 def test_cached_update_status_reflects_components_installed_since_the_check(api, monkeypatch):
     from tidoc.services import updater
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
     api._record_update_check({'updates': [
         {'component': 'print', 'current_version': '', 'latest_version': '0.2.0', 'available': True, 'state': 'available'},
     ]})
@@ -170,6 +175,7 @@ def test_cached_update_status_reflects_components_installed_since_the_check(api,
 
 def test_component_download_does_not_hold_api_lock(api, monkeypatch, tmp_path):
     from tidoc.services import updater
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
     started, release = Event(), Event()
     package = tmp_path / 'ocr.bin'
     package.write_bytes(b'ocr')
@@ -196,9 +202,50 @@ def test_component_download_does_not_hold_api_lock(api, monkeypatch, tmp_path):
 
 def test_beta_manifests_are_read_at_the_same_time(monkeypatch):
     from tidoc.services import updater
+    monkeypatch.setattr(updater, "FORK_UPDATES_DISABLED", False)
     both = __import__('threading').Barrier(2, timeout=2)
     def load(url, timeout=12):
         both.wait()  # Raises BrokenBarrierError if the second request only starts after the first.
         return {'components': {}}
     monkeypatch.setattr(updater, 'load_manifest', load)
     assert updater.load_update_manifest('beta')['channel'] == 'beta'
+
+def test_fork_disables_update_checks_and_downloads_even_with_cached_updates(monkeypatch, tmp_path):
+    from tidoc.api import Api
+    from tidoc.services import updater
+
+    def unexpected_network(*args, **kwargs):
+        raise AssertionError("自用分支不应访问更新服务器")
+
+    monkeypatch.setattr(updater, "_read_url", unexpected_network)
+    monkeypatch.setattr(updater, "_download_url", unexpected_network)
+    monkeypatch.setattr(updater, "_download_core_archive", unexpected_network)
+
+    api = Api(tmp_path)
+    api._record_update_check({"updates": [{
+        "component": "core", "available": True, "latest_version": "999.0.0",
+        "asset": {"auto_update": {"url": "https://example.invalid/update.zip"}},
+    }]})
+    expected = updater.fork_updates_status()
+    assert expected["reason"] == "disabled"
+    assert expected["checked"] is False
+    assert expected["updates"] == []
+    assert updater.load_manifest() == expected
+    for channel in ("stable", "beta"):
+        assert updater.load_update_manifest(channel) == expected
+        assert updater.check_updates(tmp_path, channel=channel) == expected
+    assert updater.check_updates(tmp_path, manifest_url="https://example.invalid") == expected
+
+    for operation in (
+        api.check_updates, api.cached_update_status, api.auto_check_updates,
+        api.start_core_update_download, api.download_core_update,
+        api.open_downloaded_core_update, api.install_core_update,
+        api.install_print_component, api.install_ocr_component,
+    ):
+        assert operation()["data"] == expected
+
+    with pytest.raises(RuntimeError, match=expected["message"]):
+        updater.download_asset({"url": "https://example.invalid/update", "sha256": "0"}, tmp_path)
+    with pytest.raises(RuntimeError, match=expected["message"]):
+        api._core_updater.start({"auto_update": {"url": "https://example.invalid/update"}})
+    assert not api._core_updater.status()["install_supported"]

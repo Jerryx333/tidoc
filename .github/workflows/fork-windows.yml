@@ -1,0 +1,92 @@
+name: Build Tidoc Fork for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 安装包版本（不带 v）
+        required: true
+        type: string
+        default: "0.1.44-fork.1"
+
+permissions:
+  contents: read
+
+env:
+  PIP_ONLY_BINARY: zxing-cpp,Pillow
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Stamp package version
+        run: python scripts/set_version.py $env:VERSION
+
+      - name: Install core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      # Exercise the Windows startup recovery and rollback paths before packaging.
+      - name: Run startup recovery and update rollback tests
+        run: |
+          python -m pip install pytest
+          python -m pytest -q tests/test_startup_recovery.py tests/test_update_rollback.py
+
+      - name: Build Windows core
+        # Core only needs Pillow to decode ticket QR images (tidoc/services/qr_fetch.py) and to
+        # verify PNG/JPEG materials. The modules excluded below are never reached by that code:
+        # AVIF (libavif, the largest part of Pillow), Tk and Qt bridges, and LittleCMS colour
+        # management (only used for LAB conversion). Image.open() tolerates a missing plugin, so
+        # an AVIF screenshot is reported as unreadable instead of crashing. The print and OCR
+        # components are separate builds and must not carry these flags; tests/test_core_packaging.py
+        # keeps both sides in step.
+        run: >
+          pyinstaller --noconfirm --clean --onedir --windowed
+          --name tidoc
+          --paths "."
+          --collect-submodules tidoc
+          --exclude-module PIL.AvifImagePlugin
+          --exclude-module PIL._avif
+          --exclude-module PIL.ImageCms
+          --exclude-module PIL._imagingcms
+          --exclude-module PIL.ImageTk
+          --exclude-module PIL._imagingtk
+          --exclude-module PIL.ImageQt
+          --icon "icon/windows/icon.ico"
+          --add-data "tidoc/web;tidoc/web"
+          --add-data "schemas/team-adapter;schemas/team-adapter"
+          --add-data "tidoc/builtin_adapters;tidoc/builtin_adapters"
+          --add-data "tidoc_print/context_fields.json;tidoc_print"
+          scripts/tidoc_app_entry.py
+
+      - name: Smoke-test Windows core
+        shell: pwsh
+        run: |
+          $coreTest = Start-Process -FilePath ".\dist\tidoc\tidoc.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($coreTest.ExitCode -ne 0) { throw "Windows core self-test failed ($($coreTest.ExitCode))" }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          # Windows file version info must be numeric: 0.1.39-beta.1 -> 0.1.39
+          $numeric = ($env:VERSION -split '-')[0]
+          & $iscc "/DMyAppVersion=$env:VERSION" "/DMyAppNumericVersion=$numeric" "/DSourceDir=$PWD\dist\tidoc" "/DOutputDir=$PWD\release" "packaging\windows\tidoc.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tidoc-fork-windows
+          path: release/tidoc-core-windows-*.exe
+          if-no-files-found: error
