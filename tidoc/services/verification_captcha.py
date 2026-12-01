@@ -12,6 +12,7 @@ import base64
 import io
 import re
 from urllib.error import HTTPError, URLError
+from urllib.parse import unquote
 
 from PIL import Image, ImageFilter
 
@@ -50,7 +51,13 @@ def _decode_image(value: bytes | str) -> Image.Image:
         match = _DATA_URL_RE.match(value.strip())
         if not match:
             raise ValueError("验证码图片格式有误")
-        value = base64.b64decode(match.group(1), validate=True)
+        # 官网的 base64 每 76 个字符带一个换行；WebKit 读 img.src 时会去掉，
+        # Windows 的 WebView2 会把它转成 %0A，所以先解码百分号再去掉空白。
+        body = re.sub(r"\s+", "", unquote(match.group(1)))
+        try:
+            value = base64.b64decode(body, validate=True)
+        except ValueError:
+            raise ValueError("验证码图片格式有误") from None
     try:
         image = Image.open(io.BytesIO(value))
         image.load()

@@ -1,3 +1,4 @@
+import base64
 import io
 
 from PIL import Image, ImageDraw
@@ -85,3 +86,13 @@ def test_make_payload_uses_two_images_and_disables_thinking():
     all_payload = captcha.make_payload(
         cfg, "data:image/png;base64,cmF3", "data:image/png;base64,bWFzaw==", "all")
     assert "图2是去掉彩色噪点" in all_payload["messages"][0]["content"][0]["text"]
+
+
+def test_prepare_accepts_line_wrapped_base64_from_webview2():
+    """WebView2 把官网 base64 里的换行转成 %0A，WebKit 则直接去掉；两种都要能解开。"""
+    encoded = base64.b64encode(image_bytes()).decode()
+    lines = [encoded[i:i + 76] for i in range(0, len(encoded), 76)]
+    for joiner in ("%0A", "%0D%0A", "\n"):
+        raw, _, mode = captcha.prepare("data:image/png;base64," + joiner.join(lines), "请输入验证码文字")
+        assert mode == "all"
+        assert raw.startswith("data:image/png;base64,")
