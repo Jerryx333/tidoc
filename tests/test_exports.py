@@ -150,3 +150,54 @@ def test_direct_overview_distinguishes_same_named_buyers_without_mutating_defaul
         sheet = archive.read("xl/worksheets/sheet1.xml").decode()
     assert "税号" in sheet and "EXAMPLE-TAX-A" in sheet and "EXAMPLE-TAX-B" in sheet
     assert all(column["id"] != "tax_id" for column in GENERIC_OVERVIEW["columns"])
+
+
+def test_flat_export_puts_every_file_in_one_folder_without_overwriting(repos, tmp_path):
+    from tidoc.services.exports import export_attachments_flat
+    pid = repos["profiles"].create("张三", "李老师")["id"]
+    first = repos["entries"].create(pid, parsed=ParsedInvoice(invoice_no="26330001"), title="北京理工大学")
+    second = repos["entries"].create(pid, parsed=ParsedInvoice(invoice_no="26330002"), title="其他单位")
+    for eid, kinds in ((first, ("invoice_pdf", "inspection_pdf", "inspection_pdf")), (second, ("invoice_pdf",))):
+        for n, kind in enumerate(kinds):
+            src = tmp_path / f"src-{eid}-{n}.pdf"
+            src.write_bytes(b"%PDF-1.4\n" + str(n).encode())
+            repos["attachments"].add(eid, src, kind)
+    dest = tmp_path / "交给财务"
+    dest.mkdir()
+    (dest / "26330002_发票.pdf").write_bytes(b"keep me")
+
+    result = export_attachments_flat(
+        repos["entries"], repos["root"].attachments_dir,
+        {pid: {"name": "张三", "reviewer": "李老师"}}, [first, second], dest,
+    )
+
+    names = sorted(p.name for p in dest.iterdir())
+    assert all(p.is_file() for p in dest.iterdir())
+    assert "26330001_发票.pdf" in names
+    assert [n for n in names if n.startswith("26330001_查验单")] == ["26330001_查验单_01.pdf", "26330001_查验单_02.pdf"]
+    assert "26330002_发票(2).pdf" in names
+    assert (dest / "26330002_发票.pdf").read_bytes() == b"keep me"
+    assert len(result["files"]) == 4
+
+
+def test_export_folder_setting_routes_exports_and_flattens_attachments(api, tmp_path):
+    from pathlib import Path
+    profile = api.create_profile('示例报账人', '示例审核人')['data']
+    eid = api.entries.create(profile['id'], parsed=ParsedInvoice(invoice_no='9001'))
+    src = tmp_path / 'a.pdf'
+    src.write_bytes(b'%PDF-1.4\n')
+    api.attachments.add(eid, src, 'invoice_pdf')
+    dest = tmp_path / 'out'
+    dest.mkdir()
+    bad = api.set_export_preferences({'flat_directory': str(api.data_root.root / 'x')})
+    assert not bad['ok']
+    saved = api.set_export_preferences({'flat_directory': str(dest)})['data']
+    assert api.export_preferences()['data'] == saved
+    archive = api.export_attachment_archive([eid], '忽略')['data']
+    assert archive['flat'] and archive['files'] == 1
+    assert (dest / '9001_发票.pdf').is_file()
+    excel = api.export_overview_excel([eid], '总览')['data']
+    assert Path(excel['path']).parent == dest.resolve()
+    api.set_export_preferences({'flat_directory': ''})
+    zipped = api.export_attachment_archive([eid], '包')['data']
+    assert Path(zipped['path']).parent == api.data_root.exports_dir

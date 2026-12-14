@@ -271,6 +271,68 @@ def write_attachment_zip(context, output, resources, out_path, resources_root, *
     return _atomic_file(out_path,write)
 
 
+def _free_target(directory, stem, suffix):
+    """目标文件夹里已有同名文件时依次加 (2)、(3)…，不覆盖别人的文件。"""
+    candidate = directory / (stem + suffix)
+    n = 2
+    while candidate.exists():
+        candidate = directory / f'{stem}({n}){suffix}'
+        n += 1
+    return candidate
+
+
+def write_attachments_flat(context, resources, dest_dir, resources_root):
+    """把材料直接复制进一个文件夹，不按抬头或条目分子文件夹。
+
+    文件名是「发票号_材料类型」，同一张发票同类材料有多份时再加序号。
+    """
+    dest = Path(dest_dir)
+    if not dest.is_dir():
+        raise ValueError('导出文件夹不存在，请在设置里重新选择。')
+    plan = []
+    for index, entry in enumerate(context['entries'], 1):
+        entry_resources = [r for r in resources if r.get('entry_id') == entry['id']]
+        totals = {}
+        for resource in entry_resources:
+            role = resource.get('role_id', 'other')
+            totals[role] = totals.get(role, 0) + 1
+        invoice = safe_name(entry.get('invoice_no') or '', '', 40) or f'无发票号_{index:03d}'
+        counts = {}
+        for resource in entry_resources:
+            role = resource.get('role_id', 'other')
+            counts[role] = counts.get(role, 0) + 1
+            source = confined_path(resources_root, resource['path'])
+            label = safe_name(resource.get('label') or ROLE_LABELS.get(role, '附件'))
+            stem = f'{invoice}_{label}' + (f'_{counts[role]:02d}' if totals[role] > 1 else '')
+            suffix = Path(resource.get('original_name') or source.name).suffix.lower()
+            plan.append((source, stem, suffix))
+    written = []
+    try:
+        for source, stem, suffix in plan:
+            target = _free_target(dest, stem, suffix)
+            with source.open('rb') as src, target.open('xb') as out:
+                written.append(target)
+                while chunk := src.read(1024 * 1024):
+                    out.write(chunk)
+    except FileExistsError:
+        raise ValueError('导出时文件夹里出现了同名文件，请重试。') from None
+    except BaseException:
+        if written:
+            written[-1].unlink(missing_ok=True)
+        raise
+    return {'path': str(dest), 'files': [str(p) for p in written]}
+
+
+def export_attachments_flat(entries_repo, attachments_root, profile_lookup, entry_ids, dest_dir):
+    entries = [entry for eid in dict.fromkeys(entry_ids) if (entry := entries_repo.get(eid))]
+    resources = []
+    for entry in entries:
+        for index,att in enumerate(entry.get('attachments') or []):
+            resources.append({'id':att.get('id') or f'{entry["id"]}-{index}','entry_id':entry['id'],'path':att['stored_path'],'role_id':att.get('role_id') or ROLE_TYPES.get(att.get('type'),'other'),'original_name':att.get('original_name','')})
+    context = build_export_context(entries,output=GENERIC_ATTACHMENTS,profiles=profile_lookup)
+    return write_attachments_flat(context, resources, dest_dir, attachments_root)
+
+
 def export_overview_xlsx(entries_repo, profile_lookup, entry_ids, out_path):
     entries = [entry for eid in dict.fromkeys(entry_ids) if (entry := entries_repo.get(eid))]
     context = build_export_context(entries,output=GENERIC_OVERVIEW,profiles=profile_lookup)

@@ -49,6 +49,7 @@ from .api_shared import (
     INVOICE_VERIFICATION_TRASH_SOURCE_PREF_KEY,
     INVOICE_VERIFICATION_AUTO_CAPTCHA_PREF_KEY,
     INVOICE_VERIFICATION_CAPTCHA_USAGE_PREF_KEY,
+    EXPORT_FLAT_DIR_PREF_KEY,
     UPDATE_LAST_CHECK_KEY,
     UPDATE_LAST_RESULT_KEY,
     MAX_DROPPED_FILE_BYTES,
@@ -300,6 +301,44 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
         """返回启动或后续双击 .tidoc 时携带的下一个路径。"""
         path = self._launch_files.pop(0) if self._launch_files else ""
         return {"path": path or ""}
+
+    def _export_flat_directory(self) -> str:
+        return self._preference_value(EXPORT_FLAT_DIR_PREF_KEY, "").strip()
+
+    def _export_dir(self) -> Path:
+        """导出位置：设置里选了文件夹就用它，否则用数据目录里的 exports。"""
+        chosen = self._export_flat_directory()
+        if not chosen:
+            return self.data_root.exports_dir
+        path = Path(chosen)
+        if not path.is_dir():
+            raise ValueError("设置里的导出文件夹不存在，请重新选择或恢复默认。")
+        return path
+
+    @_guard
+    def export_preferences(self):
+        return {"flat_directory": self._export_flat_directory()}
+
+    @_guard
+    def set_export_preferences(self, options=None):
+        values = dict(options or {})
+        directory = self._export_flat_directory()
+        if "flat_directory" in values:
+            directory = str(values.get("flat_directory") or "").strip()
+            if directory:
+                path = Path(directory).expanduser()
+                if not path.is_dir():
+                    raise ValueError("选择的导出文件夹不存在。")
+                path = path.resolve()
+                if _is_inside(self.data_root.root, path):
+                    raise ValueError("导出文件夹不能位于 tidoc 数据目录内。")
+                directory = str(path)
+        self.db.conn.execute(
+            "INSERT INTO meta(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (EXPORT_FLAT_DIR_PREF_KEY, directory),
+        )
+        return {"flat_directory": directory}
 
     @_guard
     def invoice_verification_preferences(self):
@@ -1503,7 +1542,7 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
 
         name = out_name or "绑定包"
         from .services.export_names import export_path
-        out_path = export_path(self.data_root.exports_dir, name, ".tidoc")
+        out_path = export_path(self._export_dir(), name, ".tidoc")
         lookup = {p["id"]: p for p in self.profiles.list()}
         result = export_bindle(
             self.entries,
@@ -1523,7 +1562,7 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
 
         name = out_name or "报账总览"
         from .services.export_names import export_path
-        out_path = export_path(self.data_root.exports_dir, name, ".xlsx")
+        out_path = export_path(self._export_dir(), name, ".xlsx")
         lookup = {p["id"]: p for p in self.profiles.list()}
         result = export_overview_xlsx(self.entries, lookup, entry_ids, out_path)
         return {"path": str(result), "count": len(entry_ids)}
@@ -1532,10 +1571,18 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
     def export_attachment_archive(self, entry_ids, out_name=None):
         from .services.exports import export_attachment_zip
 
+        lookup = {p["id"]: p for p in self.profiles.list()}
+        if self._export_flat_directory():
+            from .services.exports import export_attachments_flat
+
+            result = export_attachments_flat(
+                self.entries, self.data_root.attachments_dir, lookup, entry_ids, self._export_dir()
+            )
+            return {"path": result["path"], "count": len(entry_ids), "flat": True,
+                    "files": len(result["files"])}
         name = out_name or "附件整理包"
         from .services.export_names import export_path
         out_path = export_path(self.data_root.exports_dir, name, ".zip")
-        lookup = {p["id"]: p for p in self.profiles.list()}
         result = export_attachment_zip(
             self.entries, self.data_root.attachments_dir, lookup, entry_ids, out_path
         )

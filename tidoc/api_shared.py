@@ -22,6 +22,8 @@ INVOICE_VERIFICATION_TRASH_SOURCE_PREF_KEY = (
 )
 INVOICE_VERIFICATION_AUTO_CAPTCHA_PREF_KEY = "tidoc.invoiceVerification.autoCaptcha"
 INVOICE_VERIFICATION_CAPTCHA_USAGE_PREF_KEY = "tidoc.invoiceVerification.captchaUsage"
+# 设好后导出的文件都放进这个文件夹，附件不打包、不分子文件夹。
+EXPORT_FLAT_DIR_PREF_KEY = "tidoc.export.flatDirectory"
 UPDATE_LAST_CHECK_KEY = "tidoc.update.lastCheck"
 UPDATE_LAST_RESULT_KEY = "tidoc.update.lastResult"
 APP_LAST_SEEN_VERSION_KEY = "tidoc.update.lastSeenVersion"

@@ -116,6 +116,8 @@ const Api = (() => {
     takeLaunchFile: () => call('take_launch_file'),
     invoiceVerificationPreferences: () => call('invoice_verification_preferences'),
     setInvoiceVerificationPreferences: (options) => call('set_invoice_verification_preferences', options || {}),
+    exportPreferences: () => call('export_preferences'),
+    setExportPreferences: (options) => call('set_export_preferences', options || {}),
     appInfo: () => call('app_info'),
     settingsData: () => call('settings_data'),
     startupUpdateState: () => call('startup_update_state'),

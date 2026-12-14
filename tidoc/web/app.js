@@ -1010,6 +1010,7 @@ async function loadWorkflowPreferences() {
     State.verificationTrashSource = !!verification.trash_source_after_archive;
     State.verificationAutoCaptcha = verification.auto_captcha !== false;
     State.verificationAutoSupported = !!verification.auto_captcha_supported;
+    try { State.exportFlatDirectory = (await Api.exportPreferences()).flat_directory || ''; } catch (e) {}
     applyOcrUiVisibility();
     if (!State.verificationWatchDirectory && legacyVerificationWatch) {
       const migrated = await Api.setInvoiceVerificationPreferences({
@@ -5344,6 +5345,24 @@ async function buildSettings(options = {}) {
         </div>
       </div>
 
+      <!-- 导出位置 -->
+      <div class="settings-block">
+        <div class="settings-block-title">导出</div>
+        <div class="settings-row">
+          <div class="settings-row-copy">
+            <b>导出到文件夹（平铺）</b>
+            <span>选好后，导出的文件都放进这个文件夹；附件不打压缩包、不分子文件夹，文件名是「发票号_材料类型」，同名不覆盖</span>
+            <code class="settings-inline-path" id="setExportFlatPath"
+              data-tooltip-overflow="${esc(State.exportFlatDirectory || '')}">${esc(State.exportFlatDirectory || '未设置：导出到数据目录，附件打成压缩包')}</code>
+          </div>
+          <div class="settings-row-controls">
+            <button class="btn small ghost" id="setExportFlatPick">选择</button>
+            <button class="btn small ghost" id="setExportFlatClear"
+              ${State.exportFlatDirectory ? '' : 'disabled'}>清除</button>
+          </div>
+        </div>
+      </div>
+
       <!-- 数据位置 -->
       <div class="settings-block">
         <div class="settings-block-title">数据位置</div>
@@ -5582,6 +5601,33 @@ async function buildSettings(options = {}) {
       toast(e.message, 'err');
     }
   };
+  const renderExportFlatDirectory = (path) => {
+    const pathNode = body.querySelector('#setExportFlatPath');
+    pathNode.textContent = path || '未设置：导出到数据目录，附件打成压缩包';
+    pathNode.dataset.tooltipOverflow = path || '';
+    body.querySelector('#setExportFlatClear').disabled = !path;
+  };
+  const saveExportFlatDirectory = async (btn, path) => {
+    btn.disabled = true;
+    try {
+      const result = await Api.setExportPreferences({ flat_directory: path });
+      State.exportFlatDirectory = result.flat_directory || '';
+      renderExportFlatDirectory(State.exportFlatDirectory);
+      toast(State.exportFlatDirectory ? '导出文件夹已保存，附件会平铺放进去' : '已恢复为导出到数据目录', 'ok');
+    } catch (e) {
+      toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+      if (!State.exportFlatDirectory) body.querySelector('#setExportFlatClear').disabled = true;
+    }
+  };
+  body.querySelector('#setExportFlatPick').onclick = async (ev) => {
+    const btn = ev.currentTarget;
+    let picked;
+    try { picked = await Api.pickFolder(); } catch (e) { toast(e.message, 'err'); return; }
+    if (picked && picked.path) await saveExportFlatDirectory(btn, picked.path);
+  };
+  body.querySelector('#setExportFlatClear').onclick = (ev) => saveExportFlatDirectory(ev.currentTarget, '');
   const autoCaptchaToggle = body.querySelector('#setVerificationAuto');
   if (autoCaptchaToggle) autoCaptchaToggle.onchange = async (ev) => {
     const enabled = ev.target.checked;
@@ -8094,7 +8140,9 @@ async function buildExportDialog(ids, pending) {
   const formats = [
     {id: 'bindle', label: '绑定包', suffix: '.tidoc', tail: '-绑定包', help: '包含条目、材料和报账人；备注与标签按设置导出。'},
     {id: 'excel', label: '总览 Excel', suffix: '.xlsx', tail: '-总览', help: '核对条数、金额、材料状态和备注。'},
-    {id: 'archive', label: '规范命名附件包', suffix: '.zip', tail: '-附件', help: '按条目分文件夹整理材料并压缩。'},
+    State.exportFlatDirectory
+      ? {id: 'archive', label: '附件平铺', suffix: '', tail: '-附件', flat: true, help: '材料直接复制进导出文件夹，不压缩、不分子文件夹，文件名带发票号。'}
+      : {id: 'archive', label: '规范命名附件包', suffix: '.zip', tail: '-附件', help: '按条目分文件夹整理材料并压缩。'},
   ];
   body.innerHTML = `
     <div class="export-options">
@@ -8103,16 +8151,18 @@ async function buildExportDialog(ids, pending) {
           <input type="checkbox" data-export="${format.id}" ${format.id === 'bindle' ? 'checked' : ''}/>
           <span><b>${format.label}</b><small>${format.help}</small></span>
         </label>
-        <label class="export-filename-row" ${format.id === 'bindle' ? '' : 'hidden'}><span>文件名</span><input data-export-name="${format.id}" aria-label="${format.label}文件名" value="${esc(defaultName + format.tail)}" ${format.id === 'bindle' ? '' : 'disabled'}/><span>${format.suffix}</span></label>
+        ${format.flat ? `<input type="hidden" data-export-name="${format.id}" value="-"/>` : `<label class="export-filename-row" ${format.id === 'bindle' ? '' : 'hidden'}><span>文件名</span><input data-export-name="${format.id}" aria-label="${format.label}文件名" value="${esc(defaultName + format.tail)}" ${format.id === 'bindle' ? '' : 'disabled'}/><span>${format.suffix}</span></label>`}
       </div>`).join('')}
     </div>
     ${(transferPreview.ask_fields||[]).map(field=>`<label class="chk"><input type="checkbox" data-transfer-field="${esc(field.key||field.field_key)}"/>包含 ${esc(field.label)}（${field.record_count||field.count||0} 条）</label>`).join('')}
-    <p class="export-note">共 <b>${ids.length}</b> 条，导出到设置中的「导出目录」；新版绑定包需接收方使用新版软件。</p>`;
+    <p class="export-note">共 <b>${ids.length}</b> 条，导出到${State.exportFlatDirectory ? `「${esc(State.exportFlatDirectory)}」` : '设置中的「导出目录」'}；新版绑定包需接收方使用新版软件。</p>`;
   // 文件名只在勾选后出现，未勾选的格式保持一行高。
   const syncNameRow = id => {
     const input = body.querySelector(`[data-export-name="${id}"]`);
+    const row = input.closest('.export-filename-row');
+    if (!row) return;
     input.disabled = !body.querySelector(`[data-export="${id}"]`).checked;
-    input.closest('.export-filename-row').hidden = input.disabled;
+    row.hidden = input.disabled;
   };
   let submitting = false;
   const m = modal({
@@ -8153,7 +8203,8 @@ async function buildExportDialog(ids, pending) {
             }
             m.close();
             showExportResult(outputs);
-            toast(`已导出 ${outputs.length} 个文件`, 'ok');
+            const flatFiles = outputs.filter(o => o.flat).reduce((n, o) => n + (o.files || 0), 0);
+            toast(flatFiles ? `已导出，附件 ${flatFiles} 个文件平铺在导出文件夹` : `已导出 ${outputs.length} 个文件`, 'ok');
           } catch (e) {
             // A later output can fail (including a name conflict); keep completed files accessible.
             for (const id of chosen.slice(0, outputs.length)) {
@@ -8175,7 +8226,8 @@ async function buildExportDialog(ids, pending) {
   body.querySelectorAll('[data-export]').forEach(checkbox => {
     checkbox.onchange = () => {
       syncNameRow(checkbox.dataset.export);
-      if (checkbox.checked) body.querySelector(`[data-export-name="${checkbox.dataset.export}"]`).focus({preventScroll: true});
+      const nameField = body.querySelector(`[data-export-name="${checkbox.dataset.export}"]`);
+      if (checkbox.checked && nameField.type !== 'hidden') nameField.focus({preventScroll: true});
     };
   });
   const nameInput = body.querySelector('[data-export-name="bindle"]');
@@ -8184,7 +8236,11 @@ async function buildExportDialog(ids, pending) {
 
 function showExportResult(outputs) {
   const body = el('div');
-  const rows = outputs.map((o) => `
+  const rows = outputs.map((o) => o.flat ? `
+    <div class="attach-item">
+      <span class="attach-name" title="${esc(o.path)}">附件 ${o.files || 0} 个文件（平铺）</span>
+      <button class="btn small ghost" data-open-export-dir="${esc(o.path)}">打开文件夹</button>
+    </div>` : `
     <div class="attach-item">
       <span class="attach-name" title="${esc(o.path)}">${esc(baseName(o.path))}</span>
       <button class="btn small ghost" data-open-export="${esc(o.path)}">打开</button>
