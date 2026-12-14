@@ -412,7 +412,13 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
             "payment_ai": self.payment_ai_settings()["data"],
             "verification": self._invoice_verification_preferences(),
             "channel": self._update_channel(),
+            "updates_disabled": self._fork_updates_disabled(),
         }
+
+    @staticmethod
+    def _fork_updates_disabled() -> bool:
+        from .services.updater import FORK_UPDATES_DISABLED
+        return bool(FORK_UPDATES_DISABLED)
 
     @_guard
     def mark_frontend_ready(self):

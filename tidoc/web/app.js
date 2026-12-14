@@ -5203,7 +5203,7 @@ function openSettings() {
 
 async function buildSettings(options = {}) {
   let paths, printStatus, appInfo, multiMode;
-  let autoUpdateMode, betaChannel, verificationPrefs, ocrStatus, showCreatedAtMode, paymentAi;
+  let autoUpdateMode, betaChannel, verificationPrefs, ocrStatus, showCreatedAtMode, paymentAi, updatesDisabled;
   let maintenance = {};
   const themeMode = State.themeMode;
   try {
@@ -5218,6 +5218,9 @@ async function buildSettings(options = {}) {
     autoUpdateMode = data.preferences[AUTO_UPDATE_KEY] === '1';
     showCreatedAtMode = data.preferences[SHOW_CREATED_AT_KEY] === '1';
     betaChannel = data.channel === 'beta';
+    // 自用分支在后端关掉了更新，开关不起作用，显示成关闭并锁住，免得以为会自动升级。
+    updatesDisabled = !!data.updates_disabled;
+    if (updatesDisabled) { autoUpdateMode = false; betaChannel = false; }
   } catch (e) { if (options.replace?.mask.isConnected) toast(e.message, 'err'); return; }
   const body = el('div');
 
@@ -5398,15 +5401,16 @@ async function buildSettings(options = {}) {
         <div class="settings-row">
           <div class="settings-row-copy">
             <b>启动后检查更新</b>
+            ${updatesDisabled ? '<span>自用版本已关闭软件更新，不会自动升级</span>' : ''}
           </div>
-          <label class="switch-line"><input type="checkbox" role="switch" id="setAutoUpdate" ${autoUpdateMode ? 'checked' : ''}/><span>${autoUpdateMode ? '已开启' : '已关闭'}</span></label>
+          <label class="switch-line"><input type="checkbox" role="switch" id="setAutoUpdate" ${autoUpdateMode ? 'checked' : ''} ${updatesDisabled ? 'disabled' : ''}/><span>${autoUpdateMode ? '已开启' : '已关闭'}</span></label>
         </div>
         <div class="settings-row">
           <div class="settings-row-copy">
             <b>接收测试版更新</b>
             <span>提前体验新功能，稳定性较低</span>
           </div>
-          <label class="switch-line"><input type="checkbox" role="switch" id="setBetaChannel" ${betaChannel ? 'checked' : ''}/><span>${betaChannel ? '已开启' : '已关闭'}</span></label>
+          <label class="switch-line"><input type="checkbox" role="switch" id="setBetaChannel" ${betaChannel ? 'checked' : ''} ${updatesDisabled ? 'disabled' : ''}/><span>${betaChannel ? '已开启' : '已关闭'}</span></label>
         </div>
       </div>
 

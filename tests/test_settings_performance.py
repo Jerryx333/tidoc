@@ -249,3 +249,10 @@ def test_fork_disables_update_checks_and_downloads_even_with_cached_updates(monk
     with pytest.raises(RuntimeError, match=expected["message"]):
         api._core_updater.start({"auto_update": {"url": "https://example.invalid/update"}})
     assert not api._core_updater.status()["install_supported"]
+
+
+def test_settings_snapshot_reports_fork_updates_disabled(api, monkeypatch):
+    import tidoc.services.updater as updater
+    assert api.settings_data()['data']['updates_disabled'] is True
+    monkeypatch.setattr(updater, 'FORK_UPDATES_DISABLED', False)
+    assert api.settings_data()['data']['updates_disabled'] is False
