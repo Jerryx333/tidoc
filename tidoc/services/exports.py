@@ -284,7 +284,7 @@ def _free_target(directory, stem, suffix):
 def write_attachments_flat(context, resources, dest_dir, resources_root):
     """把材料直接复制进一个文件夹，不按抬头或条目分子文件夹。
 
-    文件名是「发票号_材料类型」，同一张发票同类材料有多份时再加序号。
+    文件名是「发票号_材料类型_原文件名」；没有原文件名时，同类材料有多份再加序号。
     """
     dest = Path(dest_dir)
     if not dest.is_dir():
@@ -303,8 +303,14 @@ def write_attachments_flat(context, resources, dest_dir, resources_root):
             counts[role] = counts.get(role, 0) + 1
             source = confined_path(resources_root, resource['path'])
             label = safe_name(resource.get('label') or ROLE_LABELS.get(role, '附件'))
-            stem = f'{invoice}_{label}' + (f'_{counts[role]:02d}' if totals[role] > 1 else '')
-            suffix = Path(resource.get('original_name') or source.name).suffix.lower()
+            original = Path(resource.get('original_name') or '')
+            # 带上导入时的原文件名，导出后还认得出是哪个文件；没有原名时才用序号区分。
+            original_stem = safe_name(original.stem, '', 60)
+            if original_stem:
+                stem = f'{invoice}_{label}_{original_stem}'
+            else:
+                stem = f'{invoice}_{label}' + (f'_{counts[role]:02d}' if totals[role] > 1 else '')
+            suffix = (original.suffix or source.suffix).lower()
             plan.append((source, stem, suffix))
     written = []
     try:

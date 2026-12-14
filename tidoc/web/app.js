@@ -5351,7 +5351,7 @@ async function buildSettings(options = {}) {
         <div class="settings-row">
           <div class="settings-row-copy">
             <b>导出到文件夹（平铺）</b>
-            <span>选好后，导出的文件都放进这个文件夹；附件不打压缩包、不分子文件夹，文件名是「发票号_材料类型」，同名不覆盖</span>
+            <span>选好后，导出的文件都放进这个文件夹；附件不打压缩包、不分子文件夹，文件名是「发票号_材料类型_原文件名」，同名不覆盖</span>
             <code class="settings-inline-path" id="setExportFlatPath"
               data-tooltip-overflow="${esc(State.exportFlatDirectory || '')}">${esc(State.exportFlatDirectory || '未设置：导出到数据目录，附件打成压缩包')}</code>
           </div>
@@ -8141,7 +8141,7 @@ async function buildExportDialog(ids, pending) {
     {id: 'bindle', label: '绑定包', suffix: '.tidoc', tail: '-绑定包', help: '包含条目、材料和报账人；备注与标签按设置导出。'},
     {id: 'excel', label: '总览 Excel', suffix: '.xlsx', tail: '-总览', help: '核对条数、金额、材料状态和备注。'},
     State.exportFlatDirectory
-      ? {id: 'archive', label: '附件平铺', suffix: '', tail: '-附件', flat: true, help: '材料直接复制进导出文件夹，不压缩、不分子文件夹，文件名带发票号。'}
+      ? {id: 'archive', label: '附件平铺', suffix: '', tail: '-附件', flat: true, help: '材料直接复制进导出文件夹，不压缩、不分子文件夹，文件名带发票号和原文件名。'}
       : {id: 'archive', label: '规范命名附件包', suffix: '.zip', tail: '-附件', help: '按条目分文件夹整理材料并压缩。'},
   ];
   body.innerHTML = `
