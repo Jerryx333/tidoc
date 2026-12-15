@@ -1872,30 +1872,45 @@ async function syncEntryAfterChange(entryId, { searchable = false, notes = false
   await refreshEntryCard(entryId, detail);
 }
 
-async function openCardAttachment(entry, action) {
-  const typeGroups = {
-    invoice: ['invoice_pdf', 'invoice_xml'],
-    pay: ['payment_screenshot'],
-    physical: ['physical_image'],
-    inspect: ['inspection_pdf'],
-  };
-  const types = typeGroups[action] || [];
-  try {
-    const detail = await Api.getEntry(entry.id);
-    const attachments = detail?.attachments || [];
-    const matches = attachments.filter((item) => types.includes(item.type));
-    const attachment = action === 'invoice'
-      ? (matches.find((item) => item.type === 'invoice_pdf') || matches[matches.length - 1])
-      : matches[matches.length - 1];
-    if (!attachment) {
-      const labels = { invoice: '发票材料', pay: '付款截图', physical: '实物图', inspect: '查验单' };
-      toast(`当前条目还没有${labels[action] || '该材料'}`, 'err');
-      return;
+const cardMaterials = {
+  invoice: { label: '发票材料', types: ['invoice_pdf', 'invoice_xml'] },
+  pay: { label: '付款截图', types: ['payment_screenshot'] },
+  physical: { label: '实物图', types: ['physical_image'] },
+  inspect: { label: '查验单', types: ['inspection_pdf'] },
+};
+
+function latestCardAttachment(attachments, types) {
+  // 材料按添加时间升序返回，发票优先取最新的 PDF。
+  for (const type of types) {
+    for (let i = attachments.length - 1; i >= 0; i--) {
+      if (attachments[i].type === type) return attachments[i];
     }
-    await Api.openAttachment(attachment.id);
-  } catch (err) {
-    toast(err.message, 'err');
   }
+}
+
+function bindCardAttachmentMenu(button, entry) {
+  const material = cardMaterials[button.dataset.cardAction];
+  if (!material) return;
+  button.oncontextmenu = async (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    try {
+      const detail = await Api.getEntry(entry.id);
+      const attachment = latestCardAttachment(detail?.attachments || [], material.types);
+      if (!attachment) {
+        toast(`当前条目还没有${material.label}`, 'err');
+        return;
+      }
+      if (ev.shiftKey) {
+        await Api.openAttachment(attachment.id);
+      } else {
+        await Api.copyAttachmentToClipboard(attachment.id);
+        toast(`已复制${material.label}，可直接粘贴`);
+      }
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
 }
 
 async function reopenEntryDetail(modalRef, entryId, options = {}) {
@@ -1956,10 +1971,13 @@ function entryCard(e) {
   const notesPreview = notesCur
     ? `<span class="notes-preview important" data-tooltip-overflow="${esc(notesCur)}">${iconNote(12)}${esc(notesCur)}</span>`
     : '';
-  const actionBtn = (action, label, on, title) => (
-    `<button class="${on ? 'done' : ''}" data-card-action="${action}" data-tooltip="${esc(title)}">` +
-    `<span class="action-state"></span>${label}</button>`
-  );
+  const actionBtn = (action, label, on, title) => {
+    if (cardMaterials[action]) title += '；右键复制到剪贴板，Shift+右键打开';
+    return (
+      `<button class="${on ? 'done' : ''}" data-card-action="${action}" data-tooltip="${esc(title)}">` +
+      `<span class="action-state"></span>${label}</button>`
+    );
+  };
 
   // 铁路卡片只放行程、乘车人和票据状态；报账人留在详情和批次统计里，不在卡片上重复。
   const main = el('div', 'entry-main', railway ? RailwayUI.cardMain(e, {titleDot, notes: notesPreview,
@@ -2035,22 +2053,22 @@ function entryCard(e) {
   const onlineVerify = verificationVisible(e) && !railway;
   const inspectionBadge = inspectionCardBadge(e);
   const commonActions = [
-    actionBtn('invoice', '发票', e.has_invoice, e.has_invoice ? '左键补充发票 PDF；右键打开已有材料' : '添加发票 PDF'),
+    actionBtn('invoice', '发票', e.has_invoice, e.has_invoice ? '左键补充发票 PDF' : '添加发票 PDF'),
     (!railway || paidRequired || paidDiff)
       ? actionBtn('paid', '实付', !!paidCur, paidCur ? '已填写实付金额；点击修改' : '填写实付金额')
       : '',
     (quickRole('payment_screenshot') && (!railway || roleRequired('payment_screenshot') || e.has_payment))
-      ? actionBtn('pay', paymentActionLabel, e.has_payment, e.has_payment ? `已有 ${paymentCount} 张付款截图；左键继续添加，右键打开最近一张` : '添加付款截图')
+      ? actionBtn('pay', paymentActionLabel, e.has_payment, e.has_payment ? `已有 ${paymentCount} 张付款截图；左键继续添加` : '添加付款截图')
       : '',
     (quickRole('inspection_pdf') && (!railway || roleRequired('inspection_pdf') || e.has_inspection))
       ? actionBtn('inspect', `查验${inspectionBadge.html}`, e.has_inspection,
         (inspectionBadge.tip ? `${inspectionBadge.tip}。` : '') + (onlineVerify
-          ? (e.has_inspection ? '左键重新查验或补充；右键打开已有查验单' : '打开官网查验并自动归档 PDF')
-          : (e.has_inspection ? '左键补充查验单 PDF；右键打开已有查验单' : '添加查验单 PDF')))
+          ? (e.has_inspection ? '左键重新查验或补充' : '打开官网查验并自动归档 PDF')
+          : (e.has_inspection ? '左键补充查验单 PDF' : '添加查验单 PDF')))
       : '',
     AdapterUI.cardActions(e),
   ].join('');
-  const physicalAction = actionBtn('physical', '实物', e.has_physical, e.has_physical ? '左键继续添加实物图；右键打开已有实物图' : '添加实物图');
+  const physicalAction = actionBtn('physical', '实物', e.has_physical, e.has_physical ? '左键继续添加实物图' : '添加实物图');
   right.innerHTML = `
     <div class="entry-total">${fmtMoney(e.total)}</div>
     ${paidDiff ? `<div class="entry-paid diff">实付 <b>${fmtMoney(paidCur)}</b><span>差异</span></div>` : ''}
@@ -2069,13 +2087,7 @@ function entryCard(e) {
       else if (action === 'physical') await quickAddAttachment(e.id, 'physical_image');
       else if (action === 'inspect') await (onlineVerify ? onlineVerificationFlow(e.id) : quickAddAttachment(e.id, 'inspection_pdf'));
     };
-    if (['invoice', 'pay', 'physical', 'inspect'].includes(b.dataset.cardAction)) {
-      b.oncontextmenu = async (ev) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        await openCardAttachment(e, b.dataset.cardAction);
-      };
-    }
+    bindCardAttachmentMenu(b, e);
     b.ondblclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); };
   });
 

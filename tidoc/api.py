@@ -1523,6 +1523,28 @@ class Api(SchemeApi, InvoiceVerificationApi, UpdateApi, QrTicketApi, PaymentAiAp
         return {"opened": att["abs_path"]}
 
     @_guard
+    def copy_attachment_to_clipboard(self, att_id):
+        att = self.attachments.get(att_id)
+        if not att:
+            raise FileNotFoundError(f"附件不存在：{att_id}")
+        path = Path(att["abs_path"]).absolute()
+        if not path.is_file():
+            raise FileNotFoundError(f"文件不存在：{path}")
+        if sys.platform == "win32":
+            _copy_windows_file(path)
+        elif sys.platform == "darwin":
+            script = """on run argv
+                set the clipboard to (POSIX file (item 1 of argv))
+                if (clipboard info for «class furl») is {} then error "未写入文件 URL"
+            end run"""
+            result = subprocess.run(["osascript", "-e", script, str(path)], capture_output=True)
+            if result.returncode:
+                raise OSError("无法将文件写入 macOS 剪贴板")
+        else:
+            raise OSError("当前系统不支持复制材料文件到剪贴板，仅支持 Windows 和 macOS")
+        return {"copied": str(path)}
+
+    @_guard
     def reveal_attachment(self, att_id):
         att = self.attachments.get(att_id)
         if not att:
@@ -2280,6 +2302,74 @@ def _cleanup_old_dropped_files(folder: Path, max_age_seconds: int = 24 * 60 * 60
         if path.is_file() and path.stat().st_mtime < cutoff:
             path.unlink()
             _remove_empty_dropped_parent(folder, path.parent)
+
+
+def _copy_windows_file(path: Path) -> None:
+    import ctypes
+    import struct
+    from ctypes import c_int, c_size_t, c_uint, c_void_p, c_wchar_p
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    # 句柄和地址在 64 位系统上不能使用 ctypes 默认的 int 返回类型。
+    def declare(func, result, *args):
+        func.restype = result
+        func.argtypes = args
+
+    declare(user.RegisterClipboardFormatW, c_uint, c_wchar_p)
+    declare(user.CreateWindowExW, c_void_p, c_uint, c_wchar_p, c_wchar_p, c_uint,
+            c_int, c_int, c_int, c_int, c_void_p, c_void_p, c_void_p, c_void_p)
+    declare(user.DestroyWindow, c_int, c_void_p)
+    declare(user.OpenClipboard, c_int, c_void_p)
+    declare(user.EmptyClipboard, c_int)
+    declare(user.SetClipboardData, c_void_p, c_uint, c_void_p)
+    declare(user.CloseClipboard, c_int)
+    declare(kernel.GlobalAlloc, c_void_p, c_uint, c_size_t)
+    declare(kernel.GlobalLock, c_void_p, c_void_p)
+    declare(kernel.GlobalUnlock, c_int, c_void_p)
+    declare(kernel.GlobalFree, c_void_p, c_void_p)
+
+    # DROPFILES 的偏移、POINT、fNC、fWide 都是固定宽度，文件列表以两个宽空字符结束。
+    drop = struct.pack("<IiiII", 20, 0, 0, 0, 1) + str(path).encode("utf-16-le") + bytes(4)
+    effect = user.RegisterClipboardFormatW("Preferred DropEffect")
+    if not effect:
+        raise OSError("无法注册剪贴板复制格式")
+    # 用仅接收消息的窗口作为剪贴板所有者，避免后台线程没有活动窗口。
+    owner = user.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, -3, None, None, None)
+    if not owner:
+        raise OSError("无法创建剪贴板窗口")
+    pending = {}
+    try:
+        # 清空剪贴板前备好 CF_HDROP 和 DROPEFFECT_COPY。
+        for fmt, data in ((15, drop), (effect, struct.pack("<I", 1))):
+            handle = kernel.GlobalAlloc(2, len(data))  # GMEM_MOVEABLE
+            if not handle:
+                raise MemoryError("无法分配剪贴板内存")
+            pending[fmt] = handle
+            address = kernel.GlobalLock(handle)
+            if not address:
+                raise OSError("无法锁定剪贴板内存")
+            try:
+                ctypes.memmove(address, data, len(data))
+            finally:
+                kernel.GlobalUnlock(handle)
+
+        if not user.OpenClipboard(owner):
+            raise OSError("剪贴板正被占用，请稍后重试")
+        try:
+            if not user.EmptyClipboard():
+                raise OSError("无法清空剪贴板")
+            for fmt in (15, effect):
+                if not user.SetClipboardData(fmt, pending[fmt]):
+                    raise OSError("无法将文件写入剪贴板")
+                del pending[fmt]  # 成功后由系统接管内存
+        finally:
+            user.CloseClipboard()
+    finally:
+        for handle in pending.values():
+            kernel.GlobalFree(handle)
+        user.DestroyWindow(owner)
 
 
 def _open_local_path(path: str | Path) -> None:

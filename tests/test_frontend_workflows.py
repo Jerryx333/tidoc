@@ -1072,3 +1072,41 @@ def test_batch_reimbursement_summary_menu_dialog_and_permissions():
   assert.match(curModal.body.innerHTML, /已归档批次默认只读/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """)
+
+
+def test_card_material_context_menu_copies_opens_and_reports_missing_files():
+    run_selection(r"""
+(async () => {
+  const calls = [], notices = [];
+  let attachments = [];
+  globalThis.Api = {
+    getEntry: async id => { assert.equal(id, 7); return {attachments}; },
+    copyAttachmentToClipboard: async id => calls.push(['copy', id]),
+    openAttachment: async id => calls.push(['open', id]),
+  };
+  toast = (message, kind) => notices.push([message, kind]);
+  for (const [action, type, label] of [
+    ['invoice', 'invoice_pdf', '发票材料'], ['pay', 'payment_screenshot', '付款截图'],
+    ['physical', 'physical_image', '实物图'], ['inspect', 'inspection_pdf', '查验单'],
+  ]) {
+    const button = {dataset: {cardAction: action}};
+    bindCardAttachmentMenu(button, {id: 7});
+    let prevented = 0, stopped = 0;
+    const click = shiftKey => button.oncontextmenu({
+      shiftKey, preventDefault() { prevented++; }, stopPropagation() { stopped++; },
+    });
+    attachments = [{type, id: 1}, {type, id: 2}, {type: 'invoice_xml', id: 3}];
+    await click(false);
+    assert.deepEqual(calls.pop(), ['copy', 2]);
+    assert.equal(notices.pop()[0], '已复制' + label + '，可直接粘贴');
+    await click(true);
+    assert.deepEqual(calls.pop(), ['open', 2]);
+    attachments = [];
+    await click(false);
+    assert.deepEqual(notices.pop(), ['当前条目还没有' + label, 'err']);
+    assert.equal(calls.length, 0);
+    assert.equal(prevented, 3);
+    assert.equal(stopped, 3);
+  }
+})().catch(e => {console.error(e); process.exitCode = 1;});
+""")

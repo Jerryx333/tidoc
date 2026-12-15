@@ -179,6 +179,7 @@ const Api = (() => {
     deleteAttachment: (id) => call('delete_attachment', id),
     setAttachmentNote: (id, note) => call('set_attachment_note', id, note),
     updateAttachment: (id, fields) => call('update_attachment', id, fields || {}),
+    copyAttachmentToClipboard: (id) => call('copy_attachment_to_clipboard', id),
     openAttachment: (id) => call('open_attachment', id),
     revealAttachment: (id) => call('reveal_attachment', id),
     invoiceVerificationInfo: (id) => call('invoice_verification_info', id),
