@@ -1972,7 +1972,7 @@ function entryCard(e) {
     ? `<span class="notes-preview important" data-tooltip-overflow="${esc(notesCur)}">${iconNote(12)}${esc(notesCur)}</span>`
     : '';
   const actionBtn = (action, label, on, title) => {
-    if (cardMaterials[action]) title += '；右键复制到剪贴板，Shift+右键打开';
+    if (on && cardMaterials[action]) title += '；右键复制到剪贴板，Shift+右键打开';
     return (
       `<button class="${on ? 'done' : ''}" data-card-action="${action}" data-tooltip="${esc(title)}">` +
       `<span class="action-state"></span>${label}</button>`
