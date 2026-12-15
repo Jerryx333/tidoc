@@ -1492,7 +1492,7 @@ const AdapterUI = (() => {
   function cardActions(entry) {
     return customQuickRoles(entry).map(role=>{
       const count=entry.role_counts?.[role.id]||0;
-      const title=count?`已有 ${count} 份${role.label}；左键继续添加，右键打开最近一份`:`添加${role.label}`;
+      const title=count?`已有 ${count} 份${role.label}；左键继续添加，右键复制最近一份到剪贴板，Shift+右键打开`:`添加${role.label}`;
       return `<button class="${count?'done':''}" data-card-role="${esc(role.id)}" title="${esc(title)}"><span class="action-state"></span>${esc(role.label)}</button>`;
     }).join('');
   }
@@ -1505,7 +1505,7 @@ const AdapterUI = (() => {
       };
       button.oncontextmenu=async event=>{
         event.preventDefault();event.stopPropagation();
-        try{const detail=await Api.getEntry(entry.id);const list=roleAttachments(detail,roleId);const latest=list[list.length-1];if(!latest){toast('当前条目还没有该材料','err');return;}await Api.openAttachment(latest.id);}catch(e){toast(e.message,'err');}
+        try{const detail=await Api.getEntry(entry.id);const list=roleAttachments(detail,roleId);const latest=list[list.length-1];if(!latest){toast('当前条目还没有该材料','err');return;}if(event.shiftKey){await Api.openAttachment(latest.id);}else{await Api.copyAttachmentToClipboard(latest.id);toast(`已复制${(detail.material_roles||[]).find(r=>r.id===roleId)?.label||'该材料'}，可直接粘贴`);}}catch(e){toast(e.message,'err');}
       };
       button.ondblclick=event=>{event.preventDefault();event.stopPropagation();};
     }

@@ -403,3 +403,44 @@ def test_bitfsae_recovery_prompt_wiring_and_first_run_order():
     assert 'Api.restoreDefaultBitfsaeScheme()' in adapter_ui
     assert 'Api.dismissBitfsaeSchemeRecovery(' in adapter_ui
     assert 'AdapterUI.maybePromptBitfsaeRecovery(data.scheme_recovery)' in app_js
+
+
+def test_custom_role_card_button_right_click_copies_and_shift_opens():
+    import pytest
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('需要 Node 执行前端脚本')
+    script = r"""
+const vm = require('vm'), fs = require('fs'), assert = require('assert');
+const calls = [], notices = [];
+let attachments = [];
+const button = {dataset: {cardRole: 'custom:contract'}};
+const sandbox = {
+  console, crypto: {randomUUID: () => 'x'},
+  esc: s => String(s), toast: (msg, kind) => notices.push([msg, kind]),
+  Api: {
+    getEntry: async () => ({attachments, scheme_revision_id: 'r1',
+      material_roles: [{id: 'custom:contract', label: '合同'}]}),
+    copyAttachmentToClipboard: async id => calls.push(['copy', id]),
+    openAttachment: async id => calls.push(['open', id]),
+  },
+};
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(process.argv[1], 'utf8') + ';this.AdapterUI = AdapterUI;', sandbox);
+sandbox.AdapterUI.bindCardActions({querySelectorAll: () => [button]}, {id: 7});
+const click = shiftKey => button.oncontextmenu({shiftKey, preventDefault() {}, stopPropagation() {}});
+(async () => {
+  attachments = [{id: 1, role_id: 'custom:contract'}, {id: 2, role_id: 'custom:contract'}];
+  await click(false);
+  assert.deepStrictEqual(calls.pop(), ['copy', 2]);
+  assert.strictEqual(notices.pop()[0], '已复制合同，可直接粘贴');
+  await click(true);
+  assert.deepStrictEqual(calls.pop(), ['open', 2]);
+  attachments = [];
+  await click(false);
+  assert.deepStrictEqual(notices.pop(), ['当前条目还没有该材料', 'err']);
+  assert.strictEqual(calls.length, 0);
+})().catch(e => {console.error(e); process.exitCode = 1;});
+"""
+    subprocess.run([node, '-e', script, str(WEB/'adapter-ui.js')],
+                   capture_output=True, text=True, encoding='utf-8', check=True)

@@ -6137,7 +6137,7 @@ async function maybeShowFirstUseGuide() {
 
 function usageGuideStepsMarkup() {
   return `<div><b>1 · 导入发票</b><span>拖入或粘贴发票 PDF/XML；多张用“导入发票”。</span></div>
-    <div><b>2 · 补齐材料</b><span>在卡片或详情补齐方案要求的材料；右键可打开已有文件。</span></div>
+    <div><b>2 · 补齐材料</b><span>在卡片或详情补齐方案要求的材料；右键可复制已有文件，直接粘贴到微信或文件夹。</span></div>
     <div><b>3 · 核对条目</b><span>从“待补充”或“识别提醒”进入详情，确认实付、明细和备注。</span></div>
     <div><b>4 · 组织批次</b><span>选中条目后移动到批次；点击批次右侧“⋯”可编辑批次、填写批次备注、归档，已归档批次可从“已归档”查看并恢复。</span></div>
     <div><b>5 · 导出打印</b><span>选中条目后导出绑定包、汇总或打印材料。</span></div>
